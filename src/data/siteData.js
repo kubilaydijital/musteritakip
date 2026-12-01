@@ -26,6 +26,7 @@ export const references = [
   { name: 'SINERGY', sub: 'BAYAN KUAFÖRÜ', icon: Scissors },
   { name: 'ARİS EZGİ DOĞAN', sub: 'GÜZELLİK MERKEZİ - BALIKESİR', icon: Scissors },
   { name: 'CLINICZER', sub: 'GÜZELLİK MERKEZİ · 3 ŞUBE', icon: Scissors },
+  { name: 'ARZU BEAUTY', sub: 'GÜZELLİK SALONU', icon: Scissors },
 ]
 
 export const testimonials = [

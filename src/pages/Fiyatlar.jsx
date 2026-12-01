@@ -1,6 +1,7 @@
+import { Link } from 'react-router-dom'
 import Layout from '../components/Layout.jsx'
 import usePageMeta from '../usePageMeta.js'
-import { Check, MessageCircle, Sparkles } from 'lucide-react'
+import { Check, Sparkles } from 'lucide-react'
 
 const INCLUDED = [
   'Sınırsız randevu ve müşteri kaydı',
@@ -25,32 +26,20 @@ const SETUP_INCLUDED = [
 const AUDIENCE = ['Güzellik Merkezi', 'Kuaför', 'Klinik', 'Diyetisyen', 'Danışmanlık']
 
 export default function Fiyatlar() {
-  usePageMeta('Fiyatlar', 'Müşteri Takip fiyatlandırması: tek, sabit aylık ücret ve işletmenize özel devreye alma paketi. Sürpriz maliyet yok.')
+  usePageMeta('Fiyatlar', 'Müşteri Takip’i 30 gün ücretsiz deneyin. Profesyonel planı ve işletmeye özel başlangıç paketini inceleyin.')
   return (
     <Layout>
       <main className="page">
         <section className="container page-hero">
           <span className="page-no">Fiyatlar</span>
-          <h1>Basit, tek bir fiyat.</h1>
-          <p>Sürpriz maliyet ve paket karmaşası yok. Tek şubeli işletmeler için sabit fiyat.</p>
+          <h1>Önce deneyin, sonra karar verin.</h1>
+          <p>İlk 30 gün ücretsiz. Devam etmek isterseniz tek şubeli işletmeler için aylık Profesyonel Planı inceleyin.</p>
         </section>
 
         <section className="container pricing-grid">
-          <div className="pricing-card pricing-card-setup">
-            <span className="pricing-badge">Tek Seferlik</span>
-            <h3>İşletme Başlangıç Paketi</h3>
-            <div className="pricing-amount"><b>3.000</b><span>TL + KDV</span></div>
-            <p className="pricing-desc"><b>İşletmeniz kullanıma hazır hâle getirilir.</b></p>
-            <ul className="pricing-list pricing-list-setup">
-              {SETUP_INCLUDED.map(item => (
-                <li key={item}><Check size={15} /> {item}</li>
-              ))}
-            </ul>
-          </div>
-
           <div className="pricing-card pricing-card-main">
-            <span className="pricing-badge pricing-badge-primary"><Sparkles size={13} /> En Çok Tercih Edilen</span>
-            <h3>Profesyonel Plan</h3>
+            <span className="pricing-badge pricing-badge-primary"><Sparkles size={15} aria-hidden="true" /> Aylık abonelik</span>
+            <h2>Profesyonel Plan</h2>
             <div className="pricing-amount pricing-amount-big"><b>3.500</b><span>TL + KDV / ay</span></div>
             <p className="pricing-diff">Meta reklamlarından gelen müşterilerin satışa dönüşümünü tek panelden takip edin.</p>
             <p className="pricing-desc">Reklamdan gelen talepleri, görüşmeleri, randevuları ve satış dönüşümünü tek panelden yönetin.</p>
@@ -59,19 +48,18 @@ export default function Fiyatlar() {
                 <li key={item}><Check size={16} /> {item}</li>
               ))}
             </ul>
-            <a href="https://wa.me/905336153445?text=Merhaba%2C%20M%C3%BC%C5%9Fteri%20Takip%20hakk%C4%B1nda%20bilgi%20almak%20istiyorum." target="_blank" rel="noreferrer" className="btn btn-primary big pricing-cta">
-              <MessageCircle size={18} /> Ücretsiz Canlı Demo Planla
-            </a>
-            <p className="pricing-trial-note">İlk 7 gün ücretsiz deneyin. Memnun kalırsanız aboneliğiniz başlar.</p>
+            <Link to="/deneme" className="btn btn-primary big pricing-cta">30 Gün Ücretsiz Dene</Link>
+            <p className="pricing-trial-note">Deneme sonunda ücretli plana geçip geçmeyeceğinize siz karar verirsiniz.</p>
             <p className="pricing-trust-line">Kredi kartı gerekmez • İstediğiniz zaman iptal edebilirsiniz</p>
           </div>
-        </section>
-
-        <section className="container pricing-roi">
-          <span className="pricing-roi-icon">💰</span>
-          <div>
-            <h4>Sistem kendini nasıl amorti eder?</h4>
-            <p>Ayda sadece <b>2 ekstra lazer satışı</b> ya da <b>1 ekstra botoks</b> kazandırması hâlinde, sistem aylık ücretini fazlasıyla çıkarır.</p>
+          <div className="pricing-card pricing-card-setup">
+            <span className="pricing-badge">Tek seferlik hizmet</span>
+            <h2>İşletme Başlangıç Paketi</h2>
+            <div className="pricing-amount"><b>3.000</b><span>TL + KDV</span></div>
+            <p className="pricing-desc">İşletmenize özel kurulum ve ekip eğitimi için ayrı paket.</p>
+            <ul className="pricing-list pricing-list-setup">
+              {SETUP_INCLUDED.map(item => <li key={item}><Check size={15} aria-hidden="true" /> {item}</li>)}
+            </ul>
           </div>
         </section>
 
@@ -90,19 +78,19 @@ export default function Fiyatlar() {
           <h2>Sıkça sorulan sorular</h2>
           <div className="pricing-faq-grid">
             <div>
-              <h4>7 gün ücretsiz deneme var mı?</h4>
-              <p>Evet. Canlı demo sonrası uygun bulursanız, işletmenize özel 7 günlük ücretsiz deneme hesabı açıyoruz.</p>
+              <h3>30 günlük ücretsiz deneme nasıl başlar?</h3>
+              <p><Link to="/deneme">Deneme formundan</Link> işletme hesabınızı oluşturun. Önceden demo planlamanız veya kredi kartı girmeniz gerekmez.</p>
             </div>
             <div>
-              <h4>Neden bir kurulum ücreti var?</h4>
-              <p>Kurulum ücreti yazılım erişimi için değil; işletmenize özel devreye alma, Meta bağlantısı, WhatsApp şablonları ve ekip eğitimi için alınır.</p>
+              <h3>Başlangıç paketi neleri kapsar?</h3>
+              <p>Denemeye başlangıç desteği dahildir. İşletmenize özel devreye alma, Meta kurulumu, WhatsApp şablonları ve ekip eğitimi ayrı başlangıç paketinin kapsamındadır.</p>
             </div>
             <div>
-              <h4>Sözleşme/taahhüt var mı?</h4>
+              <h3>Taahhüt var mı?</h3>
               <p>Hayır, aylık kullanım şeklindedir, istediğiniz zaman iptal edebilirsiniz.</p>
             </div>
             <div>
-              <h4>Yıllık ödemede indirim var mı?</h4>
+              <h3>Yıllık ödemede indirim var mı?</h3>
               <p>Evet, yıllık peşin ödemede 2 ay bedava kullanım sağlıyoruz. Detaylar için bizimle iletişime geçin.</p>
             </div>
           </div>

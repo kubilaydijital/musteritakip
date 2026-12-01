@@ -30,10 +30,10 @@ export async function handler(event) {
   const { serviceRoleKey } = authorization
 
   // Panelden açılan hesaplar da (self-servis kayıt gibi) varsayılan olarak deneme süresiyle başlar.
-  // trial_days gönderilmezse varsayılan 7 gün. Kim çağırırsa çağırsın (tarayıcı arayüzü atlanıp
+  // trial_days gönderilmezse varsayılan 30 gün. Kim çağırırsa çağırsın (tarayıcı arayüzü atlanıp
   // doğrudan bu uca istek gönderilse bile) süre en fazla 30 gün olabilir - bu üst sınır,
   // işletme sahiplerinin kendi kendine sınırsız/aşırı uzun deneme süresi vermesini engeller.
-  const requestedDays = Number.isFinite(Number(trial_days)) && Number(trial_days) > 0 ? Number(trial_days) : 7
+  const requestedDays = Number.isFinite(Number(trial_days)) && Number(trial_days) > 0 ? Number(trial_days) : 30
   const days = Math.min(requestedDays, 30)
   const trialEndsAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
 

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Check } from 'lucide-react'
 import { supabase } from '../supabaseClient.js'
 import { authenticatedNetlifyFetch } from '../lib/netlify.js'
 import Layout from '../components/Layout.jsx'
@@ -12,16 +13,18 @@ const BUSINESS_TYPES = ['Güzellik salonu', 'Kuaför', 'Diş kliniği', 'Gayrime
 const PHONE_RE = /^\+905\d{9}$/
 
 export default function Trial() {
-  usePageMeta('Ücretsiz 7 Gün Dene', 'Kredi kartı gerekmez. Hesabınızı hemen oluşturun, 7 gün boyunca Müşteri Takip sistemini ücretsiz deneyin.')
+  usePageMeta('30 Gün Ücretsiz Dene', 'Kredi kartı gerekmez. Hesabınızı oluşturun, Müşteri Takip’i 30 gün ücretsiz deneyin.')
   const [form, setForm] = useState({ businessName: '', contactName: '', phone: '+90', email: '', password: '', businessType: '' })
   const [status, setStatus] = useState('idle') // idle | submitting | done | error
   const [errorMsg, setErrorMsg] = useState('')
   const [phoneErr, setPhoneErr] = useState('')
+  const [trialEndLabel, setTrialEndLabel] = useState('')
 
   function set(k, v) { setForm((f) => ({ ...f, [k]: v })) }
 
   async function submit(e) {
     e.preventDefault()
+    if (status === 'submitting') return
     if (!form.businessName.trim() || !form.contactName.trim() || !form.email.trim() || !form.password.trim()) return
     if (!PHONE_RE.test(form.phone.trim())) {
       setPhoneErr('Telefon numarası +90 ile başlayıp 5 ile devam eden 10 haneli olmalı. Örnek: +905551234567')
@@ -55,13 +58,17 @@ export default function Trial() {
       })
       if (branchErr) throw new Error('Şube oluşturulamadı: ' + branchErr.message)
 
-      // 3) handle_new_user() trigger'ı otomatik olarak app_users'a bir satır ekledi
-      // (role='admin', is_trial=true, trial_ends_at=+7gün). Bu satırı gerçek şube ve
-      // izin şablonuyla güncelliyoruz.
-      const { error: profileErr } = await supabase.from('app_users')
+      // 3) Sunucu deneme profilini ve bitiş tarihini oluşturur.
+      // Burada yalnızca şube ve profil bilgilerini tamamlıyoruz.
+      const { data: profile, error: profileErr } = await supabase.from('app_users')
         .update({ branch_id: branchId, permission_template_id: 'tpl_admin', full_name: form.contactName.trim() })
         .eq('id', userId)
-      if (profileErr) throw new Error('Profil güncellenemedi: ' + profileErr.message)
+        .select('is_trial, trial_ends_at').single()
+      const end = profile?.trial_ends_at ? new Date(profile.trial_ends_at) : null
+      if (profileErr || !profile?.is_trial || !end || !Number.isFinite(end.getTime())) {
+        throw new Error('Deneme hesabı doğrulanamadı. Lütfen destek ekibimizle iletişime geçin.')
+      }
+      setTrialEndLabel(end.toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', year: 'numeric' }))
 
       // 4) Talep kaydı (geçmiş takibi için)
       await supabase.from('trial_requests').insert({
@@ -95,11 +102,11 @@ export default function Trial() {
   if (status === 'done') {
     return (
       <Layout>
-        <main className="page">
+        <main className="page trial-page">
           <section className="container trial-card">
             <span className="page-no">🎉 Hazır</span>
             <h1>Hesabınız oluşturuldu!</h1>
-            <p>7 günlük deneme süreniz başladı. Az önce belirlediğiniz e-posta ve şifre ile doğrudan giriş yapabilirsiniz.</p>
+            <p>Ücretsiz denemeniz başladı. Denemenizin bitiş tarihi: <strong>{trialEndLabel}</strong>.</p>
             <Link to="/giris" className="btn btn-primary big">Panele Giriş Yap</Link>
           </section>
         </main>
@@ -109,34 +116,45 @@ export default function Trial() {
 
   return (
     <Layout>
-      <main className="page">
-        <section className="container trial-card">
-          <span className="page-no">Ücretsiz Deneme</span>
-          <h1>7 gün boyunca sistemi deneyin.</h1>
-          <p>Kredi kartı gerekmez. Bilgilerinizi girin, hesabınız anında oluşturulsun.</p>
-
-          <form onSubmit={submit}>
-            <input placeholder="İşletme adı" value={form.businessName} onChange={(e) => set('businessName', e.target.value)} required/>
-            <input placeholder="Ad Soyad" value={form.contactName} onChange={(e) => set('contactName', e.target.value)} required/>
-            <input placeholder="E-posta" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required/>
-            <input placeholder="Şifre (en az 6 karakter)" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required/>
-            <input placeholder="Telefon" value={form.phone} onChange={(e) => {
-              let v = e.target.value
-              if (!v.startsWith('+90')) v = '+90' + v.replace(/^\+?90?/, '')
-              set('phone', v)
-              if (phoneErr) setPhoneErr('')
-            }}/>
-            {phoneErr && <p style={{ color: 'var(--red)', fontSize: 13, margin: '-6px 0 0' }}>{phoneErr}</p>}
-            <select value={form.businessType} onChange={(e) => set('businessType', e.target.value)}>
-              <option value="" disabled>İşletme türü</option>
-              {BUSINESS_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            {status === 'error' && <p style={{ color: 'var(--red)', fontSize: 14 }}>{errorMsg}</p>}
-            <button className="btn btn-primary" type="submit" disabled={status === 'submitting'}>
-              {status === 'submitting' ? 'Hesabınız oluşturuluyor...' : 'Ücretsiz Deneme Talebi Gönder'}
-            </button>
-          </form>
-        </section>
+      <main className="page trial-page">
+        <div className="container trial-layout">
+          <section className="trial-intro">
+            <span className="page-no">Ücretsiz deneme</span>
+            <h1>Müşteri Takip’i 30 gün ücretsiz deneyin.</h1>
+            <p>İşletme hesabınızı açın. Görüşmeleri, randevuları ve satışları ekibinizle aynı panelde takip edin.</p>
+            <ul>
+              <li><Check size={19} aria-hidden="true" /> Kredi kartı gerekmez</li>
+              <li><Check size={19} aria-hidden="true" /> Önceden demo planlamanız gerekmez</li>
+              <li><Check size={19} aria-hidden="true" /> Başlangıç desteği dahil</li>
+            </ul>
+            <Link to="/giris" className="showcase-text-link">Hesabınız varsa panele giriş yapın</Link>
+          </section>
+          <section className="trial-card trial-form-card" aria-labelledby="trial-form-title">
+            <h2 id="trial-form-title">İşletme hesabınızı oluşturun</h2>
+            <form onSubmit={submit} aria-busy={status === 'submitting'}>
+              <label>İşletme adı<input autoComplete="organization" value={form.businessName} onChange={(e) => set('businessName', e.target.value)} required /></label>
+              <label>Ad soyad<input autoComplete="name" value={form.contactName} onChange={(e) => set('contactName', e.target.value)} required /></label>
+              <label>E-posta<input type="email" autoComplete="email" value={form.email} onChange={(e) => set('email', e.target.value)} required /></label>
+              <label>Şifre (en az 6 karakter)<input type="password" autoComplete="new-password" minLength={6} value={form.password} onChange={(e) => set('password', e.target.value)} required /></label>
+              <label>Telefon<input type="tel" autoComplete="tel" aria-invalid={Boolean(phoneErr)} aria-describedby={phoneErr ? 'trial-phone-error' : undefined} value={form.phone} onChange={(e) => {
+                let v = e.target.value
+                if (!v.startsWith('+90')) v = '+90' + v.replace(/^\+?90?/, '')
+                set('phone', v)
+                if (phoneErr) setPhoneErr('')
+              }} required /></label>
+              {phoneErr && <p id="trial-phone-error" role="alert" style={{ color: 'var(--red)', fontSize: 14, margin: 0 }}>{phoneErr}</p>}
+              <label>İşletme türü (isteğe bağlı)<select value={form.businessType} onChange={(e) => set('businessType', e.target.value)}>
+                <option value="">Seçiniz</option>
+                {BUSINESS_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+              </select></label>
+              {status === 'error' && <p role="alert" style={{ color: 'var(--red)', fontSize: 14, margin: 0 }}>{errorMsg}</p>}
+              <button className="btn btn-primary" type="submit" disabled={status === 'submitting'}>
+                {status === 'submitting' ? 'Hesabınız oluşturuluyor…' : 'Ücretsiz Denemeyi Başlat'}
+              </button>
+              <p className="trial-form-note"><Link to="/kullanim-sartlari">Kullanım şartları</Link> · <Link to="/gizlilik-politikasi">Gizlilik politikası</Link></p>
+            </form>
+          </section>
+        </div>
       </main>
     </Layout>
   )

@@ -443,7 +443,7 @@ function Login({ onLogin }) {
       <p style={{ marginTop: 22, paddingTop: 18, borderTop: `1px solid ${T.border}`, fontSize: 13.5, color: T.textSoft, textAlign: 'center' }}>
         Hesabınız yok mu?{' '}
         <a href="/deneme" style={{ color: T.primary, fontWeight: 600, textDecoration: 'underline' }}>
-          Ücretsiz 7 gün deneyin
+          30 gün ücretsiz deneyin
         </a>
       </p>
     </div>
@@ -462,7 +462,7 @@ function TrialExpired({ onLogout, trialEndsAt, businessName }) {
   return (
     <div style={{ maxWidth: 440, margin: '3rem auto', padding: '2rem', fontFamily: 'system-ui, sans-serif', textAlign: 'center' }}>
       <p style={{ fontSize: 40, margin: '0 0 12px' }}>⏰</p>
-      <p style={{ fontSize: 19, fontWeight: 700, margin: '0 0 10px', color: T.text }}>7 günlük deneme süreniz doldu</p>
+      <p style={{ fontSize: 19, fontWeight: 700, margin: '0 0 10px', color: T.text }}>Ücretsiz deneme süreniz doldu</p>
       <p style={{ fontSize: 14, color: T.textSoft, lineHeight: 1.6, margin: '0 0 4px' }}>
         {endedDate ? `Deneme süreniz ${endedDate} tarihinde sona erdi.` : 'Deneme süreniz sona erdi.'}
       </p>
@@ -2167,7 +2167,7 @@ function UserManagement({ users, onToggle, onAdd, onDelete, onChangePassword, on
   const [newFullName, setNewFullName] = useState('')
   const [newBranchId, setNewBranchId] = useState(branches[0]?.id || '')
   const [newTemplateId, setNewTemplateId] = useState('')
-  const [newTrialDays, setNewTrialDays] = useState(7)
+  const [newTrialDays, setNewTrialDays] = useState(30)
   const [addErr, setAddErr] = useState('')
   const [editingPwFor, setEditingPwFor] = useState(null)
   const [editingNameFor, setEditingNameFor] = useState(null)
@@ -2317,9 +2317,9 @@ function UserManagement({ users, onToggle, onAdd, onDelete, onChangePassword, on
             <div style={{ marginBottom: 10 }}>
               <label style={{ fontSize: 12, color: T.textSoft, fontWeight: 600, display: 'block', marginBottom: 4 }}>Deneme Süresi</label>
               <select value={newTrialDays} onChange={e => setNewTrialDays(Number(e.target.value))} style={{ ...inputStyle, maxWidth: 220 }}>
-                <option value={7}>7 gün (varsayılan)</option>
+                <option value={7}>7 gün</option>
                 <option value={14}>14 gün</option>
-                <option value={30}>30 gün</option>
+                <option value={30}>30 gün (varsayılan)</option>
               </select>
             </div>
           )}
