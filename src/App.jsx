@@ -1085,10 +1085,102 @@ function AppointmentStatusBadge({ status, compact = false }) {
   )
 }
 
-function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, showBranch, branchNameFn, isMobile }) {
+const APPOINTMENT_OUTCOMES = [
+  ['Randevuya gelmedi', 'Gelmedi'],
+  ['Satın almadı', 'Geldi, satın almadı'],
+  ['Müşteri oldu', 'Müşteri oldu'],
+]
+const APPOINTMENT_RESULT_CHANGED = 'Randevunun zamanı veya sonucu değişmiş olabilir. Sayfayı yenileyip güncel kaydı kontrol edin.'
+
+function canRecordAppointmentResult(lead, now = Date.now()) {
+  if (lead?.result !== 'Randevu aldı' || !lead.appointment_at) return false
+  const time = new Date(lead.appointment_at).getTime()
+  return Number.isFinite(time) && time <= now
+}
+
+function appointmentResultFields({ result, amount, saleDate }) {
+  if (!APPOINTMENT_OUTCOMES.some(([value]) => value === result)) {
+    throw new Error('Randevu sonucunu seçin.')
+  }
+  const saleAmount = result === 'Müşteri oldu' ? parseSaleAmountInput(amount) : null
+  const error = saleAmountError(result, saleAmount) || saleDateError(result, saleDate)
+  if (error) throw new Error(error)
+  return { result, sale_amount: saleAmount, sold_at: savedSaleAt(result, saleDate) }
+}
+
+function AppointmentResultEditor({ lead, isMobile, onCancel, onSave }) {
+  const [result, setResult] = useState('')
+  const [amount, setAmount] = useState('')
+  const [saleDate, setSaleDate] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const submitting = useRef(false)
+  const isSale = result === 'Müşteri oldu'
+  const fieldStyle = { ...inputStyle, display: 'block', width: '100%', minWidth: 0, marginTop: 4 }
+  const buttonStyle = { padding: '8px 12px', borderRadius: 8, fontSize: 13, fontWeight: 700 }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (submitting.current) return
+    submitting.current = true
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(lead, { result, amount, saleDate })
+    } catch (saveError) {
+      setError(saveError.message || 'Sonuç kaydedilemedi. Lütfen tekrar deneyin.')
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form noValidate onSubmit={submit} aria-label={`${lead.name} — randevu sonucu`}
+      style={{ background: T.primaryLight, borderRadius: 10, margin: '0 0 10px', padding: 12, fontSize: 13 }}>
+      <label style={{ display: 'block', fontWeight: 700 }}>
+        Randevu sonucu
+        <select required autoFocus value={result} disabled={saving || undefined} onChange={event => { setResult(event.target.value); setError('') }}
+          style={fieldStyle}>
+          <option value="">Sonuç seçin</option>
+          {APPOINTMENT_OUTCOMES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {isSale && (
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginTop: 10 }}>
+          <label style={{ fontWeight: 700 }}>
+            Satış tutarı (TL)
+            <input required inputMode="decimal" placeholder="Örn. 15.000,50" value={amount} disabled={saving || undefined}
+              onChange={event => { setAmount(event.target.value); setError('') }} style={fieldStyle} />
+          </label>
+          <label style={{ fontWeight: 700 }}>
+            Satışın gerçekleştiği tarih
+            <input required type="date" max={turkeyDateString()} value={saleDate} disabled={saving || undefined}
+              onChange={event => { setSaleDate(event.target.value); setError('') }} style={fieldStyle} />
+          </label>
+        </div>
+      )}
+      {error && <p role="alert" style={{ color: '#A52A2A', margin: '8px 0 0' }}>{error}</p>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+        <button type="submit" disabled={saving}
+          style={{ ...buttonStyle, border: `1px solid ${T.primary}`, background: T.primary, color: '#fff' }}>
+          {saving ? 'Kaydediliyor…' : 'Sonucu kaydet'}
+        </button>
+        <button type="button" disabled={saving} onClick={onCancel}
+          style={{ ...buttonStyle, border: `1px solid ${T.border}`, background: '#fff', color: T.text }}>
+          Vazgeç
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, showBranch, branchNameFn, isMobile, canEditLead, onSaveResult }) {
   const [viewDate, setViewDate] = useState(new Date())
   const [selectedDay, setSelectedDay] = useState(null)
   const [statusFilter, setStatusFilter] = useState('all')
+  const [resultLead, setResultLead] = useState(null)
+  const [resultNotice, setResultNotice] = useState('')
 
   const scopedLeads = useMemo(() =>
     leads.filter(l => l.appointment_at),
@@ -1116,17 +1208,30 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
   for (let i = 0; i < startOffset; i++) cells.push(null)
   for (let d = 1; d <= daysInMonth; d++) cells.push(d)
 
+  function clearResultEditor() {
+    setResultLead(null)
+    setResultNotice('')
+  }
   function changeMonth(delta) {
     setViewDate(new Date(year, month + delta, 1))
     setSelectedDay(null)
+    clearResultEditor()
   }
   function jumpToYear(y) {
     setViewDate(new Date(Number(y), month, 1))
     setSelectedDay(null)
+    clearResultEditor()
   }
   function jumpToMonth(m) {
     setViewDate(new Date(year, Number(m), 1))
     setSelectedDay(null)
+    clearResultEditor()
+  }
+  async function saveResult(lead, values) {
+    await onSaveResult(lead, values)
+    setResultLead(previous => previous === lead ? null : previous)
+    const label = APPOINTMENT_OUTCOMES.find(([value]) => value === values.result)?.[1]
+    setResultNotice(`${lead.name} — sonuç kaydedildi: ${label}.`)
   }
 
   const yearOptions = []
@@ -1148,6 +1253,7 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
     ['upcoming', 'Yaklaşan'],
     ['customer', 'Müşteri oldu'],
     ['no_show', 'Gelmedi'],
+    ['not_bought', 'Satın almadı'],
   ]
 
   return (
@@ -1169,7 +1275,7 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
           const active = statusFilter === value
           const config = value === 'all' ? null : APPOINTMENT_STATUS[value]
           return (
-            <button key={value} type="button" onClick={() => setStatusFilter(value)} style={{
+            <button key={value} type="button" onClick={() => { setStatusFilter(value); if (value !== statusFilter) clearResultEditor() }} style={{
               display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 99, padding: isMobile ? '5px 8px' : '6px 10px',
               border: active ? `1px solid ${config?.color || T.primary}` : `1px solid ${T.border}`,
               background: active ? (config?.bg || T.primaryLight) : '#fff', color: active ? (config?.color || T.primary) : T.textSoft,
@@ -1197,7 +1303,7 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
           const isToday = key === todayKey
           const isSelected = key === selectedKey
           return (
-            <button key={d} type="button" onClick={() => setSelectedDay(d)}
+            <button key={d} type="button" onClick={() => { setSelectedDay(d); if (d !== selectedDay) clearResultEditor() }}
               style={{
                 position: 'relative', padding: isMobile ? '5px 2px' : '8px 4px', minHeight: isMobile ? 36 : 44, borderRadius: 8, textAlign: 'left',
                 background: isSelected ? T.primary : (isToday ? T.primaryLight : '#fff'),
@@ -1234,6 +1340,9 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
           <p style={{ fontWeight: 700, fontSize: 15, margin: '0 0 10px', color: T.text }}>
             {selectedDay} {MONTH_NAMES[month]} {year} — {selectedLeads.length} randevu
           </p>
+          <div role="status" style={resultNotice ? { padding: '8px 10px', marginBottom: 10, borderRadius: 8, fontSize: 13, background: '#E8F4EF', color: '#147561' } : undefined}>
+            {resultNotice}
+          </div>
           {selectedLeads.length > 0 && (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               {Object.entries(selectedStatusCounts).map(([status, count]) => (
@@ -1248,39 +1357,58 @@ function AppointmentCalendar({ leads, canSeePhone, currentUserName, isStaff, sho
             <p style={{ fontSize: 13, color: '#888' }}>Bu günde randevu yok.</p>
           ) : filteredSelectedLeads.length === 0 ? (
             <p style={{ fontSize: 13, color: T.textSoft }}>Bu filtreye uygun randevu yok.</p>
-          ) : filteredSelectedLeads.map(lead => (
-            isMobile ? (
-              <div key={lead.id} style={{ padding: '9px 0', fontSize: 13, borderBottom: '1px solid #f0f0f0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <span style={{ fontWeight: 600 }}>{lead.name}</span>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#6C5CE7', flexShrink: 0 }}>
-                    {new Date(lead.appointment_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
-                  </span>
-                </div>
-                <p style={{ margin: '3px 0 0', fontSize: 12, color: T.textSoft }}>
-                  {canSeePhone ? lead.phone : '••• gizli'}{showBranch && ` · ${branchNameFn(lead.branch_id)}`} · {lead.service}
-                </p>
-                <div style={{ marginTop: 6 }}><AppointmentStatusBadge status={getAppointmentStatus(lead)} compact /></div>
-                {lead.note && <p style={{ margin: '2px 0 0', fontSize: 12, color: T.textFaint }}>{lead.note.slice(0, 40)}</p>}
-              </div>
-            ) : (
-              <div key={lead.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', fontSize: 13, borderBottom: '1px solid #f0f0f0' }}>
-                <span>
-                  <span style={{ fontWeight: 600 }}>{lead.name}</span>
-                  <span style={{ color: T.textSoft, marginLeft: 8 }}>{canSeePhone ? lead.phone : '••• gizli'}</span>
-                  {showBranch && <span style={{ color: T.textSoft, marginLeft: 8, fontSize: 12 }}>· {branchNameFn(lead.branch_id)}</span>}
-                  <span style={{ color: T.textSoft, marginLeft: 8, fontSize: 12 }}>· {lead.service}</span>
-                  {lead.note && <span style={{ color: T.textFaint, marginLeft: 8, fontSize: 12 }}>· {lead.note.slice(0, 40)}</span>}
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 10, marginLeft: 12 }}>
-                  <AppointmentStatusBadge status={getAppointmentStatus(lead)} />
-                  <span style={{ fontSize: 13, fontWeight: 700, color: T.primary }}>
-                    {new Date(lead.appointment_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
-                  </span>
-                </span>
+          ) : filteredSelectedLeads.map(lead => {
+            const status = getAppointmentStatus(lead)
+            const canRecord = canRecordAppointmentResult(lead) && canEditLead(lead)
+            const editingResult = canRecord && resultLead?.id === lead.id
+            const quickAction = canRecord && (
+              <button type="button" aria-label={`${lead.name} — Sonuç gir`} aria-expanded={editingResult}
+                onClick={() => { setResultNotice(''); setResultLead(editingResult ? null : lead) }}
+                style={{ padding: '7px 10px', borderRadius: 8, border: `1px solid ${T.primary}`, color: T.primary, background: editingResult ? T.primaryLight : '#fff', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                Sonuç gir
+              </button>
+            )
+            return (
+              <div key={lead.id} style={{ borderBottom: '1px solid #f0f0f0' }}>
+                {isMobile ? (
+                  <div style={{ padding: '9px 0', fontSize: 13 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                      <span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{lead.name}</span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: T.primary, flexShrink: 0 }}>
+                        {new Date(lead.appointment_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    <p style={{ margin: '3px 0 0', fontSize: 12, color: T.textSoft }}>
+                      {canSeePhone ? lead.phone : '••• gizli'}{showBranch && ` · ${branchNameFn(lead.branch_id)}`} · {lead.service}
+                    </p>
+                    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <AppointmentStatusBadge status={status} compact />
+                      {quickAction}
+                    </div>
+                    {lead.note && <p style={{ margin: '2px 0 0', fontSize: 12, color: T.textFaint }}>{lead.note.slice(0, 40)}</p>}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '8px 0', fontSize: 13 }}>
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      <span style={{ fontWeight: 600 }}>{lead.name}</span>
+                      <span style={{ color: T.textSoft, marginLeft: 8 }}>{canSeePhone ? lead.phone : '••• gizli'}</span>
+                      {showBranch && <span style={{ color: T.textSoft, marginLeft: 8, fontSize: 12 }}>· {branchNameFn(lead.branch_id)}</span>}
+                      <span style={{ color: T.textSoft, marginLeft: 8, fontSize: 12 }}>· {lead.service}</span>
+                      {lead.note && <span style={{ color: T.textFaint, marginLeft: 8, fontSize: 12 }}>· {lead.note.slice(0, 40)}</span>}
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <AppointmentStatusBadge status={status} />
+                      <span style={{ fontSize: 13, fontWeight: 700, color: T.primary }}>
+                        {new Date(lead.appointment_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      {quickAction}
+                    </span>
+                  </div>
+                )}
+                {editingResult && <AppointmentResultEditor lead={resultLead} isMobile={isMobile} onCancel={() => setResultLead(null)} onSave={saveResult} />}
               </div>
             )
-          ))}
+          })}
         </div>
       )}
     </div>
@@ -4196,6 +4324,24 @@ export function PanelApp() {
     const myName = currentUser.full_name || currentUser.email
     return lead.entered_by === myName
   }
+  async function saveAppointmentResult(expected, values) {
+    const lead = visibleLeads.find(item => item.id === expected.id)
+    if (!lead || !canEditLead(lead)) throw new Error('Bu randevunun sonucunu düzenleme yetkiniz yok.')
+    if (!canRecordAppointmentResult(lead) || lead.appointment_at !== expected.appointment_at || lead.branch_id !== expected.branch_id) {
+      throw new Error(APPOINTMENT_RESULT_CHANGED)
+    }
+    const fields = appointmentResultFields(values)
+    const { data, error } = await supabase.from('leads')
+      .update({ ...fields, edited_at: new Date().toISOString() })
+      .eq('id', lead.id)
+      .eq('branch_id', lead.branch_id)
+      .eq('result', 'Randevu aldı')
+      .eq('appointment_at', expected.appointment_at)
+      .select()
+    if (error) throw new Error(leadWriteError(error))
+    if (!data?.[0]) throw new Error(APPOINTMENT_RESULT_CHANGED)
+    setLeads(previous => previous.map(item => item.id === lead.id ? data[0] : item))
+  }
   function canDeleteLead() {
     return !!perms.can_delete_lead
   }
@@ -4590,7 +4736,7 @@ export function PanelApp() {
         {activeTab === 'appointments' && perms.can_see_calendar && (
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 700, color: T.text, margin: '0 0 18px' }}>Randevular</h1>
-            <AppointmentCalendar leads={visibleLeads} canSeePhone={perms.can_see_phone} currentUserName={currentUser.full_name || currentUser.email} isStaff={canSeeOwnDataOnly} showBranch={isSuperAdmin && filterBranch === 'all'} branchNameFn={branchName} isMobile={isMobile} />
+            <AppointmentCalendar key={filterBranch} leads={visibleLeads} canSeePhone={perms.can_see_phone} currentUserName={currentUser.full_name || currentUser.email} isStaff={canSeeOwnDataOnly} showBranch={isSuperAdmin && filterBranch === 'all'} branchNameFn={branchName} isMobile={isMobile} canEditLead={canEditLead} onSaveResult={saveAppointmentResult} />
           </div>
         )}
 
