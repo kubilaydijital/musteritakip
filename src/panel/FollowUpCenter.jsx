@@ -16,6 +16,16 @@ const buttonStyle = { border: `1px solid ${T.border}`, borderRadius: 9, padding:
 const formatTime = value => new Date(value).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const ACTION_LABELS = { plan: 'Takip planla', contact: 'Takip sonucu kaydet', close: 'Takibi kapat', reopen: 'Yeniden aç', appointment: 'Yeni randevu oluştur', sale: 'Satış kaydet' }
 
+function matchesFollowUpQueueView({ lead, state }, filter, searching) {
+  if (lead.followupUnavailable) return false
+  const bucket = state?.bucket
+  if (filter === 'open') {
+    // Aramada henüz planı olmayan danışanlar bulunabilir; kapalı takipler bulunamaz.
+    return bucket !== 'closed' && (Boolean(bucket) || searching)
+  }
+  return bucket === filter
+}
+
 function FollowUpEditor({ lead, action, users, currentUser, canEditAny, onSave, onCancel }) {
   const [initial] = useState(() => {
     const nextTime = new Date(Date.now() + 3600000)
@@ -125,10 +135,10 @@ export function FollowUpCenter({ leads, leadNotes, users, currentUser, canEditAn
   }
   const query = search.trim().toLocaleLowerCase('tr-TR')
   const rows = items.filter(item => {
-    if (hasInspection ? !inspectedLeadIds.has(item.lead.id) : !matchingOwner(item)) return false
-    if (query) return [item.lead.name, canSeePhone ? item.lead.phone : '', item.lead.service, branchName(item.lead.branch_id)].some(value => String(value || '').toLocaleLowerCase('tr-TR').includes(query))
-    if (hasInspection) return true
-    return filter === 'open' ? item.state && item.state.bucket !== 'closed' : item.state?.bucket === filter
+    if (hasInspection) {
+      if (!inspectedLeadIds.has(item.lead.id)) return false
+    } else if (!matchingOwner(item) || !matchesFollowUpQueueView(item, filter, Boolean(query))) return false
+    return !query || [item.lead.name, canSeePhone ? item.lead.phone : '', item.lead.service, branchName(item.lead.branch_id)].some(value => String(value || '').toLocaleLowerCase('tr-TR').includes(query))
   }).sort((a, b) => {
     const rank = { overdue: 0, today: 1, planned: 2, closed: 3 }
     return (rank[a.state?.bucket] ?? 4) - (rank[b.state?.bucket] ?? 4) || (b.state?.dueDays || 0) - (a.state?.dueDays || 0) || new Date(a.lead.followup?.next_followup_at || a.lead.date) - new Date(b.lead.followup?.next_followup_at || b.lead.date)
@@ -138,9 +148,15 @@ export function FollowUpCenter({ leads, leadNotes, users, currentUser, canEditAn
   const clearInspection = () => { setInspection(null); setConversionInspection(null) }
   async function saveSelection(payload) {
     await onSave(payload)
-    if (['appointment', 'sale'].includes(payload.p_action)) {
+    if (payload.p_action === 'close') {
+      setNotice('Takip kapatıldı ve aktif listeden kaldırıldı. Kaydı Kapatılan bölümünde bulabilirsiniz.')
+    } else if (['appointment', 'sale', 'reopen'].includes(payload.p_action)) {
       setClock(new Date())
-      setNotice(payload.p_action === 'sale' ? 'Satış kaydedildi ve açık takip kapatıldı. Sonucu Kapatılan listesinde görebilirsiniz.' : 'Randevu kaydedildi. Randevular takvimine ve takip planına işlendi.')
+      setNotice({
+        appointment: 'Randevu kaydedildi. Randevular takvimine ve takip planına işlendi.',
+        sale: 'Satış kaydedildi ve açık takip kapatıldı. Sonucu Kapatılan listesinde görebilirsiniz.',
+        reopen: 'Takip yeniden açıldı ve seçilen tarihe planlandı.',
+      }[payload.p_action])
     }
   }
 
@@ -148,7 +164,6 @@ export function FollowUpCenter({ leads, leadNotes, users, currentUser, canEditAn
     <h1 style={{ fontSize: 26, fontWeight: 800, margin: '0 0 4px', color: T.text }}>Takip Merkezi</h1>
     <p style={{ fontSize: 13.5, color: T.textSoft, margin: '0 0 18px' }}>Kimin, ne zaman, hangi danışanla görüşeceği net olsun.</p>
     {loadError && <div role="alert" style={{ padding: 12, border: '1px solid #F3C4C0', background: '#FFF5F3', color: '#B83B34', borderRadius: 10, marginBottom: 14, fontSize: 13 }}>{loadError} Yeni takip işlemleri kapalı; kurulum/bağlantı düzeldikten sonra paneli yenileyin.</div>}
-    {notice && <div role="status" style={{ padding: 12, background: T.greenBg, color: T.green, borderRadius: 10, marginBottom: 14, fontSize: 13 }}>{notice} <button type="button" onClick={() => setNotice('')} style={buttonStyle}>Kapat</button></div>}
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 10, marginBottom: 16 }}>
       {tiles.map(tile => <button key={tile.key} onClick={() => { setFilter(tile.key); setSearch(''); clearInspection() }} style={{ ...buttonStyle, textAlign: 'left', padding: 14, borderColor: !hasInspection && filter === tile.key ? tile.color : T.border }}><span style={{ display: 'block', color: T.textSoft, fontSize: 12 }}>{tile.label}</span><strong style={{ display: 'block', fontSize: 25, color: tile.color, marginTop: 5 }}>{counts[tile.key]}</strong></button>)}
     </div>
@@ -163,12 +178,13 @@ export function FollowUpCenter({ leads, leadNotes, users, currentUser, canEditAn
         </div>
       </div>
       {hasInspection && <div role="status" style={{ background: T.primaryLight, borderRadius: 9, padding: 10, marginBottom: 12, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}><span>{activeConversionInspection ? <><strong>Takip sonrası sonuçlar</strong> · {activeConversionInspection === 'appointments' ? 'Yeniden randevu alanlar' : 'Satışa dönüşenler'} · {conversions.range.label}</> : <><strong>{inspectionRow?.name || 'Personel'}</strong>{showBranch && inspectionRow ? ` · ${branchName(inspectionRow.branchId)}` : ''} · {{ open: 'Açık takipler', overdue: 'Geciken takipler', today: 'Bugünkü takipler', contacted: 'Dönemde sonuç girilen takipler' }[inspection.metric]}{inspection.metric === 'contacted' && ` · ${report?.range.label}`}</>} · {rows.length} danışan</span><button type="button" style={buttonStyle} onClick={() => { clearInspection(); setSearch('') }}>Performans filtresini kaldır</button></div>}
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Search size={16} color={T.textSoft} /><input aria-label="Takip için danışan ara" placeholder="İsim veya hizmet ara; yeni takip de planlayabilirsiniz" value={search} onChange={e => setSearch(e.target.value)} style={fieldStyle} /></label>
-      <p style={{ fontSize: 12, color: T.textSoft, lineHeight: 1.5 }}>Planlanmamış kayıtlarda mevcut hatırlatma kuralları korunur. Arama tüm danışanları getirir; kapalı veya henüz takip beklemeyen bir kaydı da bulabilirsiniz.</p>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Search size={16} color={T.textSoft} /><input aria-label="Takip için danışan ara" placeholder={hasInspection ? 'Rapor sonuçlarında ara' : filter === 'closed' ? 'Kapatılan takiplerde ara' : 'İsim veya hizmet ara'} value={search} onChange={e => setSearch(e.target.value)} style={fieldStyle} /></label>
+      <p style={{ fontSize: 12, color: T.textSoft, lineHeight: 1.5 }}>{hasInspection ? 'Arama yalnızca bu raporun sonuçlarını filtreler.' : filter === 'closed' ? 'Kapatılan takipler kendiliğinden aktif listeye dönmez.' : 'Kapalı takipler aramada görünmez. Geçmiş kayıtlar için Kapatılan bölümünü açın.'}</p>
+      {notice && <div role="status" style={{ padding: 12, background: T.greenBg, color: T.green, borderRadius: 10, fontSize: 13, marginBottom: 12 }}>{notice} <button type="button" onClick={() => setNotice('')} style={buttonStyle}>Bildirimi kapat</button></div>}
       <div ref={editorRef}>{selectedLead && !loadError && canManageFollowUp(selectedLead, currentUser, canEditAny, users) && (['appointment', 'sale'].includes(selection.action)
         ? canEditLead(selectedLead) && <FollowUpConversionEditor key={`${selectedLead.id}:${selection.action}`} lead={selectedLead} action={selection.action} onSave={saveSelection} onCancel={() => setSelection(null)} events={events.filter(event => event.lead_id === selectedLead.id)} />
         : <FollowUpEditor key={`${selectedLead.id}:${selection.action}`} lead={selectedLead} action={selection.action} users={users} currentUser={currentUser} canEditAny={canEditAny} onSave={saveSelection} onCancel={() => setSelection(null)} />)}</div>
-      {rows.length === 0 && <p style={{ color: T.textSoft, fontSize: 13 }}>Bu görünümde kayıt yok. Yeni takip planlamak için danışanı adıyla arayın.</p>}
+      {rows.length === 0 && <p style={{ color: T.textSoft, fontSize: 13 }}>Bu görünümde kayıt yok.{!hasInspection && filter === 'open' && !query && ' Yeni takip planlamak için danışanı adıyla arayın.'}</p>}
       {rows.map(({ lead, state }) => {
         const owner = users.find(user => user.id === lead.followup?.owner_id)
         const closed = state?.bucket === 'closed'
@@ -184,14 +200,14 @@ export function FollowUpCenter({ leads, leadNotes, users, currentUser, canEditAn
           {latest && <p style={{ fontSize: 12.5, lineHeight: 1.45, color: T.textSoft, margin: '6px 0 10px', overflowWrap: 'anywhere' }}><strong>Son not:</strong> {latest.length > 160 ? `${latest.slice(0, 160)}…` : latest}</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
             {waUrl && <a href={waUrl} target="_blank" rel="noreferrer" style={{ ...buttonStyle, color: '#16845B', borderColor: '#16845B', textDecoration: 'none' }}>WhatsApp</a>}
-            {manageable && (closed ? <button onClick={() => setSelection({ id: lead.id, action: 'reopen' })} style={buttonStyle}>Yeniden aç</button> : <>
+            {manageable && (closed ? <button onClick={() => { setSelection({ id: lead.id, action: 'reopen' }); setNotice('') }} style={buttonStyle}>Yeniden aç</button> : <>
               <button onClick={() => setSelection({ id: lead.id, action: 'contact' })} style={{ ...buttonStyle, background: T.primary, borderColor: T.primary, color: '#fff' }}><ClipboardList size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />Takip sonucu</button>
               <button onClick={() => setSelection({ id: lead.id, action: 'plan' })} style={buttonStyle}><CalendarDays size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />Planla / ata</button>
               {canEditLead(lead) && lead.result !== 'Müşteri oldu' && <>
                 <button onClick={() => { setSelection({ id: lead.id, action: 'appointment' }); setNotice('') }} style={{ ...buttonStyle, color: T.blue }}>Yeni randevu oluştur</button>
                 <button onClick={() => { setSelection({ id: lead.id, action: 'sale' }); setNotice('') }} style={{ ...buttonStyle, color: T.green }}>Satış kaydet</button>
               </>}
-              <button onClick={() => setSelection({ id: lead.id, action: 'close' })} style={{ ...buttonStyle, color: '#B83B34' }}>Takibi kapat</button>
+              <button onClick={() => { setSelection({ id: lead.id, action: 'close' }); setNotice('') }} style={{ ...buttonStyle, color: '#B83B34' }}>Takibi kapat</button>
             </>)}
             {canEditLead(lead) && <button onClick={() => onOpenLead(lead)} style={buttonStyle}>Danışan detayı</button>}
           </div>
