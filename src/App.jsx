@@ -496,6 +496,43 @@ function TrialExpired({ onLogout, trialEndsAt, businessName }) {
 }
 
 const emptyForm = { name: '', phone: '+90', channel: 'Instagram', service: '', note: '', newNote: '', result: 'Randevu aldı', saleAmount: '', saleDate: '', appointmentDate: '', appointmentTime: '' }
+const DUPLICATE_APPOINTMENT_MESSAGE = 'Bu danışan için aynı hizmet, tarih ve saatte bir randevu zaten kayıtlı. Mevcut kaydı açın veya farklı bir randevu zamanı seçin.'
+
+function normalizeLeadMatchText(value) {
+  return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR')
+}
+
+function normalizeLeadMatchPhone(value) {
+  const raw = String(value ?? '').normalize('NFKC').trim()
+  if (!/^\+?[0-9\s().-]+$/.test(raw)) return ''
+  const digits = raw.replace(/[^0-9]/g, '')
+  return digits.match(/^(?:0090|90|0)?([2-5][0-9]{9})$/)?.[1] || ''
+}
+
+function formAppointmentValue(form, editing) {
+  if (!form.appointmentDate || !form.appointmentTime) return null
+  // Bir not veya sonuç değişikliği eski randevunun hassasiyetini değiştirmesin.
+  if (editing?.appointment_at && form.appointmentDate === toLocalDateValue(editing.appointment_at)
+    && form.appointmentTime === toLocalTimeValue(editing.appointment_at)) return editing.appointment_at
+  const date = new Date(`${form.appointmentDate}T${form.appointmentTime}`)
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null
+}
+
+function sameLeadAppointment(left, right) {
+  if (!left?.appointment_at || !right?.appointment_at || left.branch_id !== right.branch_id) return false
+  const minute = value => Math.floor(new Date(value).getTime() / 60000)
+  const phone = normalizeLeadMatchPhone(left.phone)
+  const name = normalizeLeadMatchText(left.name)
+  return Boolean(phone && name)
+    && phone === normalizeLeadMatchPhone(right.phone)
+    && name === normalizeLeadMatchText(right.name)
+    && normalizeLeadMatchText(left.service) === normalizeLeadMatchText(right.service)
+    && minute(left.appointment_at) === minute(right.appointment_at)
+}
+
+function appointmentAwareWriteError(error, fallback = leadWriteError) {
+  return error?.message === 'LEAD_APPOINTMENT_DUPLICATE' ? DUPLICATE_APPOINTMENT_MESSAGE : fallback(error)
+}
 
 function newProcessFormFromLead(lead) {
   if (!lead) return { ...emptyForm }
@@ -556,7 +593,7 @@ function NoteHistory({ notes }) {
   )
 }
 
-function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, newProcessFrom, onStartNewProcess, onCancelEdit, onSaved, services, targetBranchId, targetBranchName, isSuperAdmin, isMobile, notesForLead, existingLeads = [], onFoundExisting }) {
+function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, newProcessFrom, onStartNewProcess, onCancelEdit, onSaved, services, targetBranchId, targetBranchName, isSuperAdmin, isMobile, notesForLead, existingLeads = [], onFoundExisting, canOpenExisting }) {
   const [formState, setForm] = useState(() => leadFormInitialState(editing, newProcessFrom))
   const form = { ...formState, service: leadServiceSelection(services, formState.service, Boolean(editing)) }
   const formRef = useRef(null)
@@ -571,8 +608,7 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
   const [submitting, setSubmitting] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [suggestedAction, setSuggestedAction] = useState('')
-  const [duplicateNotice, setDuplicateNotice] = useState('')
-  const [duplicateCandidate, setDuplicateCandidate] = useState(null)
+  const [duplicateReviewKey, setDuplicateReviewKey] = useState('')
   const approvedDuplicateKey = useRef('')
 
   useEffect(() => {
@@ -580,17 +616,29 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
     setPhoneErr(''); setNoteErr(''); setAppointmentErr(''); setSaleAmountErr(''); setConfirmingDelete(false)
     setSaleDateErr(''); setSaveErr('')
     setSuggestedAction('')
-    setDuplicateNotice('')
-    setDuplicateCandidate(null)
-    approvedDuplicateKey.current = newProcessFrom?.phone
-      ? `${newProcessFrom.branch_id}|${String(newProcessFrom.phone).trim()}`
-      : ''
+    setDuplicateReviewKey('')
+    const sourcePhone = normalizeLeadMatchPhone(newProcessFrom?.phone)
+    approvedDuplicateKey.current = sourcePhone ? `${newProcessFrom.branch_id}|${sourcePhone}` : ''
   }, [editing, newProcessFrom])
 
   const serviceOptions = leadServiceOptions(services, form.service)
   // Bu eski sonuç yeni kayıt akışından kaldırıldı. Geçmiş veriyi bozmamak için
   // yalnızca o sonuçla kaydedilmiş mevcut bir kayıt düzenlenirken gösterilir.
   const resultOptions = RESULTS.filter(result => result !== LEGACY_AWAITING_REPLY_RESULT || editing?.result === LEGACY_AWAITING_REPLY_RESULT)
+  const matchPhone = normalizeLeadMatchPhone(form.phone)
+  const editingId = editing?.id
+  const phoneMatches = useMemo(() => matchPhone && targetBranchId ? existingLeads.filter(lead =>
+    lead.id !== editingId && lead.branch_id === targetBranchId && normalizeLeadMatchPhone(lead.phone) === matchPhone
+  ) : [], [existingLeads, matchPhone, targetBranchId, editingId])
+  const appointmentAt = formAppointmentValue(form, editing)
+  const draftAppointment = { ...form, branch_id: targetBranchId, appointment_at: appointmentAt }
+  const appointmentMatch = appointmentAt && !sameLeadAppointment(editing, draftAppointment)
+    ? phoneMatches.find(lead => sameLeadAppointment(lead, draftAppointment)) : null
+  const existingCandidate = appointmentMatch
+    || phoneMatches.find(lead => normalizeLeadMatchText(lead.name) === normalizeLeadMatchText(form.name))
+    || phoneMatches[0]
+  const duplicateKey = `${targetBranchId}|${matchPhone}`
+  const showExistingMatch = existingCandidate && (!editing || matchPhone !== normalizeLeadMatchPhone(editing.phone) || appointmentMatch)
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
@@ -612,11 +660,12 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
     // numarası çoğu zaman bilinmez - bu durumda telefon zorunlu tutulmaz, ama
     // girilmişse formatı yine de doğrulanır.
     const phoneOptional = form.result === 'Cevap yazıldı, müşteriden dönüş gelmedi'
-    const phoneTrimmed = form.phone.trim()
+    const phoneTrimmed = String(form.phone ?? '').trim()
     const phoneIsEffectivelyEmpty = !phoneTrimmed || phoneTrimmed === '+90'
+    const cleanPhone = phoneIsEffectivelyEmpty ? '' : matchPhone ? `+90${matchPhone}` : phoneTrimmed
     if (phoneOptional && phoneIsEffectivelyEmpty) {
       setPhoneErr('')
-    } else if (!PHONE_RE.test(phoneTrimmed)) {
+    } else if (!PHONE_RE.test(cleanPhone)) {
       setPhoneErr('Geçerli bir cep telefonu girin: +90 ile başlayıp, 5 ile devam edip, toplam 10 hane olmalı. Örnek: +905551234567')
       ok = false
     } else {
@@ -627,7 +676,7 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
     const noteError = meaningfulNoteError(editing ? form.newNote : form.note)
     if (noteError) { setNoteErr(noteError); ok = false }
     else setNoteErr('')
-    if (form.result === 'Randevu aldı' && !(form.appointmentDate && form.appointmentTime)) { setAppointmentErr('Randevu aldı seçildiğinde tarih ve saat girilmesi zorunludur.'); ok = false }
+    if (form.result === 'Randevu aldı' && !appointmentAt) { setAppointmentErr('Randevu aldı seçildiğinde tarih ve saat girilmesi zorunludur.'); ok = false }
     else setAppointmentErr('')
     const saleAmount = parseSaleAmountInput(form.saleAmount)
     const amountError = saleAmountError(form.result, saleAmount)
@@ -636,36 +685,22 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
     const dateError = saleDateError(form.result, form.saleDate, editing)
     setSaleDateErr(dateError)
     if (dateError) ok = false
-    if (!form.name.trim()) ok = false
+    if (!form.name.trim() || appointmentMatch) ok = false
     if (!ok) {
       if (amountError) saleAmountRef.current?.focus()
       return
     }
 
-    const cleanPhone = phoneIsEffectivelyEmpty ? '' : phoneTrimmed
-
-    // Aynı şubede aynı telefonla kayıt varsa kullanıcı karar verir: mevcut
-    // süreci açabilir veya eski tarihleri değiştirmeden yeni bir süreç başlatabilir.
-    if (!editing && cleanPhone) {
-      const duplicate = existingLeads.find(l =>
-        l.branch_id === targetBranchId &&
-        (l.phone || '').trim() === cleanPhone
-      )
-      const duplicateKey = `${targetBranchId}|${cleanPhone}`
-      if (duplicate && approvedDuplicateKey.current !== duplicateKey) {
-        const processCount = existingLeads.filter(l => l.branch_id === targetBranchId && (l.phone || '').trim() === cleanPhone).length
-        setDuplicateCandidate(duplicate)
-        setDuplicateNotice(`Bu telefon numarasıyla ${processCount} eski süreç bulundu. Eski kayıtları ve tarihlerini koruyarak yeni bir süreç başlatabilir veya en son kaydı açabilirsiniz.`)
-        return
-      }
+    // Farklı bir randevu veya tarihsiz bir süreç için bilinçli seçim gerekir.
+    if (!editing && existingCandidate && approvedDuplicateKey.current !== duplicateKey) {
+      setDuplicateReviewKey(duplicateKey)
+      return
     }
-    setDuplicateNotice('')
-    setDuplicateCandidate(null)
+    setDuplicateReviewKey('')
 
     setSubmitting(true)
     setSaveErr('')
     const savedSaleAmount = form.result === 'Müşteri oldu' ? saleAmount : null
-    const appointmentAt = (form.appointmentDate && form.appointmentTime) ? new Date(`${form.appointmentDate}T${form.appointmentTime}`).toISOString() : null
     const soldAt = savedSaleAt(form.result, form.saleDate, editing)
 
     // Kayıt açılışı, randevu ve satış tarihleri birbirinden bağımsızdır.
@@ -721,12 +756,26 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
         <div>
           <input placeholder={form.result === 'Cevap yazıldı, müşteriden dönüş gelmedi' ? '+905551234567 (isteğe bağlı)' : '+905551234567'} value={form.phone} onChange={e => {
             let v = e.target.value
-            if (!v.startsWith('+90')) v = '+90' + v.replace(/^\+?90?/, '')
+            const parsed = normalizeLeadMatchPhone(v)
+            if (parsed?.startsWith('5')) v = `+90${parsed}`
+            else if (!v.startsWith('+90')) v = '+90' + v.replace(/^\+?90?/, '')
             set('phone', v)
+            setDuplicateReviewKey('')
+            setPhoneErr('')
+            setSaveErr('')
           }} style={inputStyle} />
           {phoneErr && <p style={{ fontSize: 12, color: '#c0392b', margin: '4px 0 0' }}>{phoneErr}</p>}
         </div>
       </div>
+      {showExistingMatch && (
+        <div role="status" style={{ background: '#fff7e6', border: '1px solid #e6a817', borderRadius: 8, padding: '10px 12px', marginBottom: 10, fontSize: 13, color: '#7a5400', lineHeight: 1.5 }}>
+          <strong>Bu telefonla şubede {phoneMatches.length} kayıt var.</strong> {existingCandidate.name}
+          {onFoundExisting && canOpenExisting?.(existingCandidate) && <div style={{ marginTop: 8 }}><button type="button" onClick={() => onFoundExisting(existingCandidate)}
+            style={{ border: '1px solid #C79432', color: '#7a5400', background: '#fff', borderRadius: 7, padding: '6px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+            Mevcut kaydı aç
+          </button></div>}
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
         <select value={form.channel} onChange={e => set('channel', e.target.value)} style={inputStyle}>
           {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
@@ -846,24 +895,18 @@ function LeadForm({ onAdd, onUpdate, onDelete, canDelete, currentUser, editing, 
           <strong style={{ color: T.primary }}>💡 Önerilen aksiyon:</strong> {suggestedAction}
         </div>
       )}
-      {duplicateNotice && (
+      {!editing && duplicateReviewKey && duplicateReviewKey === duplicateKey && existingCandidate && !appointmentMatch && (
         <div style={{ background: '#fff7e6', border: '1px solid #e6a817', borderRadius: 8, padding: '10px 12px', marginBottom: 10, fontSize: 13, color: '#7a5400', lineHeight: 1.5 }}>
-          <div>⚠️ {duplicateNotice}</div>
-          {duplicateCandidate && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 9 }}>
+          <div>Bu telefon numarası zaten kayıtlı. Gerçekten yeni bir görüşme veya randevuysa ayrı bir süreç başlatın.</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 9 }}>
             <button type="button" onClick={() => {
-              setDuplicateNotice('')
-              setDuplicateCandidate(null)
-              onFoundExisting?.(duplicateCandidate)
-            }} style={{ border: '1px solid #C79432', color: '#7a5400', background: '#fff', borderRadius: 7, padding: '6px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>Mevcut kaydı aç</button>
-            <button type="button" onClick={() => {
-              approvedDuplicateKey.current = `${targetBranchId}|${String(form.phone || '').trim()}`
-              setDuplicateNotice('')
-              setDuplicateCandidate(null)
+              approvedDuplicateKey.current = duplicateKey
               formRef.current?.requestSubmit()
             }} style={{ border: 'none', color: '#fff', background: T.primary, borderRadius: 7, padding: '6px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>Yeni süreç başlat</button>
-          </div>}
+          </div>
         </div>
       )}
+      {appointmentMatch && <div role="alert" style={{ fontSize: 12, color: '#a32d2d', background: '#fff1f0', border: '1px solid #f2b8b5', borderRadius: 8, padding: '9px 11px', marginBottom: 10 }}>{DUPLICATE_APPOINTMENT_MESSAGE}</div>}
       {saveErr && <div role="alert" style={{ fontSize: 12, color: '#a32d2d', background: '#fff1f0', border: '1px solid #f2b8b5', borderRadius: 8, padding: '9px 11px', marginBottom: 10 }}>{saveErr}</div>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
         <button type="submit" disabled={submitting} style={{ padding: '8px 16px', borderRadius: 8, background: T.primary, color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 500 }}>
@@ -4029,7 +4072,7 @@ export function PanelApp() {
     const amountError = saleAmountError(lead.result, lead.sale_amount)
     if (amountError) throw new Error(amountError)
     const { data, error } = await supabase.from('leads').insert({ ...lead, last_note_at: lead.date }).select()
-    if (error || !data?.[0]) throw new Error(leadWriteError(error))
+    if (error || !data?.[0]) throw new Error(appointmentAwareWriteError(error))
     if (data?.[0]) {
       setLeads(prev => [data[0], ...prev])
       if (lead.note && lead.note.trim()) {
@@ -4056,7 +4099,7 @@ export function PanelApp() {
     }
 
     const { data, error } = await supabase.from('leads').update(leadPayload).eq('id', updated.id).select()
-    if (error || !data?.[0]) throw new Error(leadWriteError(error))
+    if (error || !data?.[0]) throw new Error(appointmentAwareWriteError(error))
     setLeads(prev => prev.map(l => l.id === updated.id ? data[0] : l))
 
     if (hasNewNote) {
@@ -4079,7 +4122,7 @@ export function PanelApp() {
     const conversion = ['appointment', 'sale'].includes(payload.p_action)
     if (conversion && !canEditLead(lead)) throw new Error('Bu danışanın randevu/satış kaydını düzenleme yetkiniz yok.')
     const { data, error } = await supabase.rpc(conversion ? 'complete_lead_followup' : 'manage_lead_followup', payload)
-    if (error || !data?.followup || !data?.event || !data?.lead) throw new Error(conversion ? followUpConversionWriteError(error) : followUpWriteError(error))
+    if (error || !data?.followup || !data?.event || !data?.lead) throw new Error(appointmentAwareWriteError(error, conversion ? followUpConversionWriteError : followUpWriteError))
     setFollowUps(previous => [data.followup, ...previous.filter(item => item.lead_id !== data.followup.lead_id)])
     const newEvents = data.events || [data.event]
     setFollowUpEvents(previous => [...newEvents, ...previous.filter(item => !newEvents.some(event => String(event.id) === String(item.id)))])
@@ -4675,7 +4718,8 @@ export function PanelApp() {
                   isSuperAdmin={isSuperAdmin}
                   notesForLead={editingLead ? leadNotes.filter(n => n.lead_id === editingLead.id) : []}
                   existingLeads={visibleLeads}
-                  onFoundExisting={(lead) => { setNewProcessFrom(null); setEditingLead(lead); setIsLeadFormOpen(true) }}
+                  canOpenExisting={canEditLead}
+                  onFoundExisting={(lead) => { if (canEditLead(lead)) { setNewProcessFrom(null); setEditingLead(lead); setIsLeadFormOpen(true) } }}
                 />
               </div>
             )}
